@@ -1,0 +1,16 @@
+
+=== Worked example: (-7) x 3 , N=4 ===
+Product = 11101011 = -21 (expected -21)  cycles=12
+
+=== Exhaustive test: all 16 x 16 pairs ===
+Tests run : 256
+Errors    : 0
+RESULT    : ALL PASSED
+
+=== Worked example: (-7) x 3 , N=8 ===
+Product = 1111111111101011 = -21 (expected -21)  cycles=20
+
+=== Exhaustive test: all 256 x 256 pairs ===
+Tests run : 65536
+Errors    : 0
+RESULT    : ALL PASSED

@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Booth's Multiplier Bench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a precise lab instrument; every number is a real register value, nothing decorative.
+   IDEA: a logic-analyzer bench: chassis with LED registers, a control panel and a live waveform capture.
+   PICTURE: the chassis itself: datapath of LED cells + FSM lamps + analyzer trace that grows one clock at a time.
+   COLOUR and TYPE: graphite chassis, red LEDs for 1-bits, blue = ADD, violet = SUB, white rings = changed bits. Inter Tight + JetBrains Mono readouts.
+   LAYOUT: small title, the bench fills the first screen, then lecture table, FSM, Verilog source and test evidence. */
+:root{color-scheme:dark;--bg:#0c0e11;--ch:#191c21;--face:#0f1114;--line:#2b3139;--ink:#eaeef2;--mute:#8c96a2;--led:#ff4b3e;--led0:#2b2223;--add:#4cb8ff;--sub:#c48bff;--ok:#6fe3a1;--warn:#ffcf5a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter Tight",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,44px) max(4vw,14px)}.wrap{max-width:1280px;margin:0 auto}
+h1,h2{line-height:1.08;text-wrap:balance;margin:0;font-weight:700}h2{font-size:clamp(24px,3vw,32px);margin-bottom:14px}
+.mono,code,pre{font-family:"JetBrains Mono",ui-monospace,monospace}.mut{color:var(--mute)}
+.fig{position:relative}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:20px}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:#20242a;cursor:pointer;font-weight:600}
+button:hover:not(:disabled){border-color:var(--mute)}button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible{outline:3px solid var(--add);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top .wrap{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:end;justify-content:space-between}
+.top h1{font-size:clamp(30px,4vw,44px)}.top p{margin:6px 0 0;color:var(--mute);max-width:64ch}
+.nav{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:15px}.nav a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--line)}
+</style>
+<header class="band top" style="padding-bottom:8px"><div class="wrap">
+  <div><h1>Booth's Multiplier</h1><p>Signed N×N → 2N multiplication on a simulated bench. One press of <b>Clock</b> = one clock cycle of the Verilog design.</p></div>
+  <nav class="nav"><a href="#bench">Bench</a><a href="#table">Step table</a><a href="#fsm">Control FSM</a><a href="#verilog">Verilog &amp; tests</a></nav>
+</div></header>
+
+<style>
+.chassis{background:linear-gradient(180deg,#1e2228,#16191d);border:1px solid #333a44;border-radius:22px;padding:clamp(12px,1.6vw,20px);box-shadow:0 1px 0 #3a414b inset,0 30px 60px -30px #000}
+.plate{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:2px 6px 12px}
+.plate .brand{font-weight:700;font-size:17px}.plate .brand span{color:var(--mute);font-weight:500}
+.lamp{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--mute)}
+.lamp i{width:10px;height:10px;border-radius:50%;background:#33393f;box-shadow:inset 0 1px 1px #0008}
+.lamp.on i{background:var(--ok);box-shadow:0 0 10px var(--ok)}.lamp.run.on i{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+.plate .sp{flex:1}
+.grid{display:grid;grid-template-columns:250px minmax(0,1fr) 230px;gap:12px}
+.pnl{background:var(--face);border:1px solid var(--line);border-radius:14px;padding:14px}
+.pnl h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--mute)}
+@media(max-width:1060px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dpp{grid-column:1/-1;order:3}}
+@media(max-width:640px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="band" id="bench" style="padding-top:14px"><div class="wrap"><div class="chassis">
+  <div class="plate">
+    <div class="brand">BM-<span id="pn">8</span> <span>Booth multiplier bench</span></div>
+    <div class="sp"></div>
+    <span class="lamp on"><i></i>Power</span><span class="lamp run" id="lrun"><i></i>Running</span><span class="lamp" id="ldone"><i></i>Done</span>
+  </div>
+  <div class="grid">
+
+<style>
+.fld{margin-bottom:12px}.fld label{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-bottom:4px}
+.fld input{width:100%;min-height:46px;font:600 20px "JetBrains Mono",monospace;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:#0a0b0d;color:var(--ink)}
+.fld input.bad{border-color:var(--led)}
+.mini{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px;min-height:14px}.mini i{width:11px;height:11px;border-radius:2px;background:var(--led0)}.mini i.on{background:var(--led);box-shadow:0 0 6px #ff4b3e88}
+.err{font-size:13px;color:var(--led);min-height:0}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent;min-height:40px;padding:0 4px;font-size:14px;white-space:nowrap}.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.pre{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.pre button{min-height:34px;padding:0 10px;font:500 13px "JetBrains Mono",monospace}
+</style>
+    <div class="pnl">
+      <h3>Inputs</h3>
+      <div class="fld"><label for="m">Multiplicand M <span id="mr"></span></label><input id="m" inputmode="numeric" value="-7" autocomplete="off"><div class="mini" id="mb"></div></div>
+      <div class="fld"><label for="q">Multiplier Q</label><input id="q" inputmode="numeric" value="3" autocomplete="off"><div class="mini" id="qb"></div></div>
+      <div class="err" id="err"></div>
+      <div class="fld" style="margin-bottom:0"><label>Width N</label><div class="seg" id="nw"><button data-n="4">4-bit</button><button data-n="8">8-bit</button><button data-n="16">16-bit</button></div></div>
+      <div class="pre" id="presets"></div>
+    </div>
+
+<style>
+.dpp{padding:10px 10px 4px}
+#dp{height:clamp(300px,30vw,350px)}
+@media(max-width:640px){#dp{height:430px}}
+.dpp .scroll{margin:0 -4px}
+</style>
+    <div class="pnl dpp"><h3 style="padding:4px 4px 0">Datapath · register values after this clock edge</h3>
+      <div class="scroll"><div class="fig" id="dp"><svg id="dps" role="img" aria-label="Datapath with register contents"></svg></div></div>
+    </div>
+
+<style>
+.big{font:700 clamp(30px,3.4vw,40px)/1 "JetBrains Mono",monospace;margin:2px 0 12px}
+.lamps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-bottom:14px}
+.lamps span{display:flex;align-items:center;gap:7px;font:600 12.5px "JetBrains Mono",monospace;color:#5d6670}
+.lamps span i{width:9px;height:9px;border-radius:50%;background:#2d3238}
+.lamps span.on{color:var(--ink)}.lamps span.on i{background:var(--c,var(--ink));box-shadow:0 0 9px var(--c,var(--ink))}
+.ro{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.ro div{background:#0a0b0d;border:1px solid var(--line);border-radius:10px;padding:7px 10px}
+.ro small{display:block;font-size:12px;color:var(--mute)}.ro b{font:700 20px "JetBrains Mono",monospace}
+</style>
+    <div class="pnl">
+      <h3>Control unit</h3>
+      <div class="mut" style="font-size:13px">FSM state</div>
+      <div class="big" id="st">IDLE</div>
+      <div class="lamps" id="lamps"></div>
+      <div class="ro">
+        <div><small>Clock cycle</small><b id="rc">0</b></div>
+        <div><small>Count</small><b id="rn">0</b></div>
+        <div><small>Q₀ Q₋₁</small><b id="rp">00</b></div>
+        <div><small>Booth step</small><b id="rs">0/8</b></div>
+      </div>
+    </div>
+  </div>
+
+<style>
+.tp{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
+.tp .clk{background:var(--ink);color:var(--bg);border-color:var(--ink);min-width:120px}
+.tp .spd{display:flex;align-items:center;gap:8px;margin-left:auto;font-size:13px;color:var(--mute)}
+.tp input[type=range]{width:120px;accent-color:var(--ink)}
+.msg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 24px;align-items:center;margin-top:12px;background:var(--face);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+#act{font-size:clamp(17px,1.9vw,21px);font-weight:600;line-height:1.35}
+#act .add{color:var(--add)}#act .sub{color:var(--sub)}#act .k{font-family:"JetBrains Mono",monospace}
+.res{text-align:right}.res small{display:block;font-size:12px;color:var(--mute)}
+#res{font:700 clamp(24px,3vw,34px)/1.1 "JetBrains Mono",monospace}#res.ok{color:var(--ok)}
+@media(max-width:640px){.msg{grid-template-columns:1fr}.res{text-align:left}.tp .spd{margin-left:0}}
+</style>
+  <div class="tp">
+    <button id="back">◀ Back</button>
+    <button id="clk" class="clk">Clock ▶</button>
+    <button id="run">▶ Run</button>
+    <button id="stepb" title="Advance to the next shift (one Booth step)">Next step ▶▶</button>
+    <button id="end">To end</button>
+    <button id="reset">Reset</button>
+    <label class="spd">Speed <input id="spd" type="range" min="120" max="1200" step="40" value="560" style="direction:rtl"></label>
+  </div>
+  <div class="msg"><div id="act"></div><div class="res"><small>Product = [A, Q]</small><div id="res">—</div></div></div>
+
+<style>
+.la{margin-top:12px;background:var(--face);border:1px solid var(--line);border-radius:14px;padding:10px 10px 6px}
+.la .hd{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;font-size:13px;color:var(--mute);padding:2px 4px 6px}
+#laf{height:260px;min-width:620px;cursor:pointer}
+</style>
+  <div class="la">
+    <div class="hd"><span>Logic analyzer · one column = one clock cycle · click a column to jump there</span><span id="lainfo"></span></div>
+    <div class="scroll"><div class="fig" id="laf"><svg id="las" role="img" aria-label="Live waveform"></svg></div></div>
+  </div>
+</div></div></section>
+
+<style>
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:16px}
+.rule{background:var(--ch);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:15px}
+.rule b{display:block;font:700 22px "JetBrains Mono",monospace}.rule.a b{color:var(--add)}.rule.s b{color:var(--sub)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-weight:600;font-size:13px;color:var(--mute)}
+td.b{font-family:"JetBrains Mono",monospace;letter-spacing:.05em}td.b i{font-style:normal;color:#fff;background:#ff4b3e44;border-radius:3px;box-shadow:0 0 0 1px #ff4b3e}
+tbody tr{cursor:pointer}tbody tr:hover td{background:#ffffff08}
+tr.cur td{background:#ffffff10}tr.cur td:first-child{box-shadow:inset 3px 0 var(--ink)}
+tr.cyc td{border-top:2px solid #3a414b}tr.fut{opacity:.28}
+.op-add{color:var(--add);font-weight:600}.op-sub{color:var(--sub);font-weight:600}
+</style>
+<section class="band" id="table"><div class="wrap">
+  <h2>Step table, as written in the lecture</h2>
+  <div class="rules">
+    <div class="rule"><b>00 / 11</b>Shift right only.</div>
+    <div class="rule s"><b>10</b>A ← A − M, then shift.</div>
+    <div class="rule a"><b>01</b>A ← A + M, then shift.</div>
+    <div class="rule"><b>× N</b>N steps; product = [A, Q].</div>
+  </div>
+  <div class="scroll"><table><thead><tr><th>Step</th><th>Count</th><th>A</th><th>Q</th><th>Q₋₁</th><th>M</th><th>Operation</th><th>Clock</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <p class="mut" style="font-size:14px;margin:10px 0 0">Rows ahead of the current cycle are dimmed; click any row to jump. A is shown with N bits as in the lecture; the hardware adds a guard bit (dashed LED) so M = −2<sup>N−1</sup> cannot overflow A − M.</p>
+</div></section>
+
+<style>
+.two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:28px;align-items:start}
+#fsmf{height:330px;background:var(--ch);border:1px solid var(--line);border-radius:16px}
+.two p{margin:0 0 12px;max-width:60ch}
+@media(max-width:860px){.two{grid-template-columns:1fr}}
+</style>
+<section class="band" id="fsm"><div class="wrap two">
+  <div class="scroll"><div class="fig" id="fsmf" style="min-width:480px"><svg id="fsms" role="img" aria-label="Controller state diagram"></svg></div></div>
+  <div>
+    <h2>Control unit (FSM)</h2>
+    <p>A Moore machine in <code>booth_controller.v</code>; each state takes exactly one clock. <b>LOAD</b> fills the registers. <b>CHECK</b> reads <code>count_zero</code> and the pair Q₀Q₋₁, then picks <b class="op-sub">SUB</b>, <b class="op-add">ADD</b> or goes straight to <b>SHIFT</b>. SHIFT always returns to CHECK.</p>
+    <p>So one Booth step costs 2 clocks (CHECK, SHIFT) or 3 clocks (CHECK, ADD/SUB, SHIFT), plus LOAD, a final CHECK and DONE.</p>
+    <p class="mut">The lit state and the edge just taken follow the bench above.</p>
+  </div>
+</div></section>
+
+<style>
+.ev{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:18px}
+.ev div{background:var(--ch);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14px;color:var(--mute)}
+.ev b{display:block;font:700 22px "JetBrains Mono",monospace;color:var(--ok)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.tabs button{min-height:40px;font-weight:500}.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.code{position:relative;border:1px solid var(--line);border-radius:14px;background:var(--face)}
+.code pre{margin:0;padding:18px;font-size:13.5px;line-height:1.55;max-height:560px;overflow:auto}
+.code .cp{position:absolute;top:10px;right:10px;min-height:36px;font-size:14px}
+</style>
+<section class="band" id="verilog"><div class="wrap">
+  <h2>Verilog design and test evidence</h2>
+  <div class="ev">
+    <div><b>65,536 / 65,536</b>8-bit pairs correct, exhaustive testbench</div>
+    <div><b>256 / 256</b>4-bit pairs correct, exhaustive</div>
+    <div><b>90,000</b>16-bit pairs correct</div>
+    <div><b>21 / 21 cycles</b>bench matches the Icarus Verilog waveform of (−7)×3, state and registers</div>
+  </div>
+  <div class="tabs" role="tablist" id="tabs"></div>
+  <div class="code"><button class="cp" id="cp">Copy</button><pre><code id="src"></code></pre></div>
+</div></section>
+<footer class="band mut" style="font-size:14px;border-top:1px solid var(--line)"><div class="wrap">Computer Architecture course project · Booth's multiplication algorithm · Verilog design + bench simulator</div></footer>
+
+<script>/*CORE*/</script>
+<script>
+{
+const FILES = /*FILES*/;
+const $ = id => document.getElementById(id);
+const S = { c: [], i: 0, N: 8, m: -7, q: 3, timer: null };
+const bits = (v, w) => (v >>> 0).toString(2).padStart(w, '0').slice(-w);
+const sgn = (v, w) => (v & (1 << (w - 1))) ? v - (1 << w) : v;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const SC = { IDLE: '#8c96a2', LOAD: '#eaeef2', CHECK: '#ffcf5a', ADD: '#4cb8ff', SUB: '#c48bff', SHIFT: '#eaeef2', DONE: '#6fe3a1' };
+const STATES = ['IDLE', 'LOAD', 'CHECK', 'ADD', 'SUB', 'SHIFT', 'DONE'];
+
+// ---------- inputs ----------
+const PRESETS = [[-7, 3], [13, -6], [-5, -4], [6, 7], [0, 9], ['min', 'min'], ['min', 1]];
+const pv = (p, N) => p.map(x => x === 'min' ? -(1 << (N - 1)) : x);
+function drawPresets() { $('presets').innerHTML = PRESETS.map((p, k) => { const [a, b] = pv(p, S.N); return `<button data-k="${k}">${a}×${b}</button>`; }).join(''); }
+$('presets').addEventListener('click', e => { const k = e.target.dataset.k; if (k == null) return; const [a, b] = pv(PRESETS[k], S.N); $('m').value = a; $('q').value = b; load(); });
+$('nw').addEventListener('click', e => { const n = +e.target.dataset.n; if (!n) return; S.N = n; const h = 1 << (n - 1); for (const id of ['m', 'q']) { const v = parseInt($(id).value, 10); if (!isNaN(v)) $(id).value = Math.max(-h, Math.min(h - 1, v)); } load(); });
+const mini = (v, N) => [...bits(v, N)].map(b => `<i class="${b === '1' ? 'on' : ''}"></i>`).join('');
+
+function load() {
+  stop();
+  const N = S.N, lo = -(1 << (N - 1)), hi = (1 << (N - 1)) - 1;
+  for (const b of $('nw').children) b.setAttribute('aria-pressed', +b.dataset.n === N);
+  $('mr').textContent = `${lo} … ${hi}`; $('pn').textContent = N;
+  let ok = true;
+  for (const id of ['m', 'q']) {
+    const t = $(id).value.trim(), v = Number(t), good = /^-?\d+$/.test(t) && v >= lo && v <= hi;
+    $(id).classList.toggle('bad', !good); ok = ok && good;
+    $(id + 'b').innerHTML = good ? mini(v, N) : '';
+  }
+  $('err').textContent = ok ? '' : `Enter whole numbers from ${lo} to ${hi}.`;
+  drawPresets();
+  if (!ok) return;
+  S.m = +$('m').value; S.q = +$('q').value;
+  S.c = boothCycles(S.m, S.q, N).cycles; S.i = 0;
+  try { localStorage.setItem('booth2', JSON.stringify([S.m, S.q, N])); } catch (e) {}
+  render();
+}
+
+// ---------- text for each cycle ----------
+function describe(c, p, N) {
+  const a = v => sgn(v & ((1 << N) - 1), N), pr = c.pair == null ? '' : bits(c.pair, 2);
+  switch (c.state) {
+    case 'IDLE': return `Waiting. Press <b>Clock</b>: start = 1 moves the FSM to LOAD.`;
+    case 'LOAD': return `LOAD: A ← 0, Q ← ${S.q}, Q₋₁ ← 0, M ← ${S.m}, Count ← ${N}.`;
+    case 'CHECK': return c.zero ? `CHECK: Count = 0, so the multiplication is finished → DONE.`
+      : `CHECK: Q₀Q₋₁ = <span class="k">${pr}</span> → ${pr === '10' ? '<span class="sub">subtract M</span>' : pr === '01' ? '<span class="add">add M</span>' : 'no add/sub, go straight to SHIFT'}.`;
+    case 'SUB': return `<span class="sub">SUB</span>: A ← A − M = ${a(p.A)} − (${S.m}) = <span class="k">${a(c.A)}</span>.`;
+    case 'ADD': return `<span class="add">ADD</span>: A ← A + M = ${a(p.A)} + (${S.m}) = <span class="k">${a(c.A)}</span>.`;
+    case 'SHIFT': return `SHIFT: arithmetic shift right of [A, Q, Q₋₁], sign bit of A copied in. Count ← ${c.count}.`;
+    case 'DONE': return `DONE: product = [A, Q] = <span class="k">${c.product}</span>, done = 1.`;
+  }
+}
+
+function render() {
+  const N = S.N, c = S.c[S.i], p = S.c[S.i - 1] || c, last = S.c.length - 1;
+  $('st').textContent = c.state; $('st').style.color = SC[c.state];
+  $('lamps').innerHTML = STATES.map(s => `<span class="${s === c.state ? 'on' : ''}" style="--c:${SC[s]}"><i></i>${s}</span>`).join('');
+  $('rc').textContent = S.i; $('rn').textContent = c.count;
+  $('rp').textContent = `${c.Q & 1}${c.Q1}`; $('rs').textContent = `${c.step}/${N}`;
+  $('act').innerHTML = describe(c, p, N);
+  const done = c.state === 'DONE', ok = done && c.product === S.m * S.q;
+  $('res').textContent = done ? `${c.product} ${ok ? '✓' : '✗'}` : '—'; $('res').className = ok ? 'ok' : '';
+  $('res').title = done ? `${S.m} × ${S.q} = ${S.m * S.q}` : '';
+  $('ldone').classList.toggle('on', done); $('lrun').classList.toggle('on', !!S.timer);
+  $('back').disabled = S.i === 0; $('clk').disabled = $('end').disabled = $('stepb').disabled = S.i === last;
+  if (S.i === last) stop();
+  $('lainfo').textContent = `cycle ${S.i} of ${last} · cursor = clock edge ending this cycle`;
+  drawDP(); drawLA(); drawTable(); drawFSM();
+}
+
+// ---------- datapath ----------
+function leds(x, y, w, h, str, old, o = {}) {
+  return [...str].map((b, k) => {
+    const on = b === '1', ch = old != null && old[k] !== b, gd = o.guard && k === 0, ring = o.ring && o.ring.includes(k);
+    const X = x + k * w, cx = X + (w - 3) / 2;
+    return `<rect x="${X}" y="${y}" width="${w - 3}" height="${h}" rx="5" fill="${on ? 'var(--led)' : 'var(--led0)'}" ${on ? 'filter="url(#glow)"' : ''} stroke="${ch ? '#fff' : ring ? 'var(--warn)' : on ? '#ff8a7f' : '#3a3033'}" stroke-width="${ch || ring ? 2.4 : 1}" ${gd ? 'stroke-dasharray="4 3"' : ''}/>
+      <text x="${cx}" y="${y + h / 2 + 5}" text-anchor="middle" font-family="JetBrains Mono" font-weight="700" font-size="${Math.min(16, w * .5)}" fill="${on ? '#2a0806' : '#6e5a5b'}">${b}</text>`;
+  }).join('');
+}
+const T = (x, y, t, o = {}) => `<text x="${x}" y="${y}" font-size="${o.s || 13}" font-weight="${o.w || 500}" text-anchor="${o.a || 'start'}" fill="${o.c || 'var(--mute)'}" ${o.f ? `font-family="JetBrains Mono"` : ''}>${t}</text>`;
+const W2 = (d, on, col) => `<path d="${d}" fill="none" stroke="${on ? col : '#353c45'}" stroke-width="${on ? 2.6 : 1.5}" marker-end="url(#m${on ? col.replace(/\W/g, '') : 'off'})"/>`;
+
+function drawDP() {
+  const s = $('dps'), W = s.clientWidth || 800, H = s.clientHeight || 330, N = S.N;
+  const c = S.c[S.i], p = S.c[S.i - 1], st = c.state;
+  const as = st === 'ADD' || st === 'SUB', col = st === 'ADD' ? 'var(--add)' : st === 'SUB' ? 'var(--sub)' : 'var(--ink)';
+  const nar = W < 600, gap = nar ? 12 : 18;
+  const total = nar ? N + 2 : (N + 1) + N + 1, cw = Math.min(40, (W - 30 - (nar ? gap : 2 * gap)) / total), ch = Math.min(40, Math.max(nar ? 22 : 26, cw));
+  const rowW = nar ? (N + 1) * cw + gap + cw : total * cw + 2 * gap, x0 = Math.max(12, (W - rowW) / 2);
+  const yM = nar ? H * .07 : H * .1, yR = nar ? H * .44 : H * .56, yQ = nar ? yR + ch + 44 : yR;
+  const xA = x0, xQ = nar ? xA + cw : xA + (N + 1) * cw + gap, xQ1 = xQ + N * cw + gap;
+  const aluCx = xA + (N + 1) * cw * .55, aluW = Math.max(110, Math.min(180, (N + 1) * cw * .62)), aT = nar ? H * .22 : H * .31, aB = aT + 42;
+  const old = (st === 'IDLE' || !p) ? null : p;
+  const cols = ['var(--ink)', 'var(--add)', 'var(--sub)', 'var(--warn)'];
+  let g = `<defs><filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  ${[...cols, '#353c45'].map(cl => `<marker id="m${cl === '#353c45' ? 'off' : cl.replace(/\W/g, '')}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z" fill="${cl}"/></marker>`).join('')}</defs>`;
+  // M
+  const xM = xA + cw;
+  g += T(xM, yM - 8, `M · multiplicand = <tspan fill="var(--ink)" font-weight="700">${sgn(c.M, N)}</tspan>`);
+  g += leds(xM, yM, cw, ch, bits(c.M, N), old && bits(old.M, N));
+  // ALU
+  g += `<path d="M${aluCx - aluW / 2} ${aT} L${aluCx + aluW / 2} ${aT} L${aluCx + aluW / 2 - 22} ${aB} L${aluCx - aluW / 2 + 22} ${aB}Z" fill="${as ? col : '#1a1e23'}" fill-opacity="${as ? .18 : 1}" stroke="${as ? col : '#3a414b'}" stroke-width="${as ? 2.4 : 1.4}"/>`;
+  g += T(aluCx, aT + 27, st === 'SUB' ? 'A − M' : st === 'ADD' ? 'A + M' : 'Add / Sub', { a: 'middle', s: 15, w: 700, c: as ? col : 'var(--mute)' });
+  g += W2(`M${xM + N * cw / 2} ${yM + ch} L${xM + N * cw / 2} ${aT - 14} L${aluCx + aluW / 4} ${aT - 14} L${aluCx + aluW / 4} ${aT - 3}`, as, col);
+  g += W2(`M${xA - 3} ${yR + ch / 2} L${xA - 9} ${yR + ch / 2} L${xA - 9} ${aT - 22} L${aluCx - aluW / 4} ${aT - 22} L${aluCx - aluW / 4} ${aT - 3}`, as, col);
+  g += W2(`M${aluCx} ${aB} L${aluCx} ${yR - 22}`, as, col);
+  // A | Q | Q-1
+  const aval = sgn(c.A & ((1 << N) - 1), N);
+  g += T(xA + 48, yR - 8, `A = <tspan fill="var(--ink)" font-weight="700">${aval}</tspan>`);
+  g += T(nar ? xQ + cw + 6 : xQ, yQ - 8, `Q = <tspan fill="var(--ink)" font-weight="700">${sgn(c.Q, N)}</tspan>`);
+  g += T(xQ1, yQ - 8, 'Q₋₁');
+  const chk = st === 'CHECK';
+  g += leds(xA, yR, cw, ch, bits(c.A, N + 1), old && bits(old.A, N + 1), { guard: true });
+  g += leds(xQ, yQ, cw, ch, bits(c.Q, N), old && bits(old.Q, N), { ring: chk ? [N - 1] : [] });
+  g += leds(xQ1, yQ, cw, ch, String(c.Q1), old && String(old.Q1), { ring: chk ? [0] : [] });
+  g += T(xA, yR - 8, 'guard', { s: 11 });
+  // pair tap to control
+  const tx = xQ + (N - .5) * cw, tx2 = xQ1 + cw / 2, ty = yQ - 26;
+  if (chk) {
+    const by = nar ? yQ + ch + 14 : ty, sgnY = nar ? 1 : -1;
+    g += `<path d="M${tx} ${nar ? yQ + ch + 2 : yQ - 2} L${tx} ${by} L${tx2} ${by} L${tx2} ${nar ? yQ + ch + 2 : yQ - 2}" fill="none" stroke="var(--warn)" stroke-width="2.2"/>`;
+    g += W2(`M${(tx + tx2) / 2} ${by} L${(tx + tx2) / 2} ${by + sgnY * 20} L${W - 6} ${by + sgnY * 20}`, true, 'var(--warn)');
+    g += T(W - 8, by + sgnY * 20 + (nar ? 18 : -8), `Q₀Q₋₁ = ${c.Q & 1}${c.Q1} → control`, { a: 'end', s: 13, w: 700, c: 'var(--warn)', f: 1 });
+  }
+  // shift / load / done marks
+  const ys = yQ + ch + 8;
+  if (st === 'SHIFT') {
+    const yA2 = yR + ch + 8;
+    g += nar ? W2(`M${xA + (N + .5) * cw} ${yA2 - 4} C${xA + (N + .5) * cw} ${yA2 + 22} ${xQ + cw * .5} ${yA2 + 4} ${xQ + cw * .5} ${yQ - 4}`, true, 'var(--ink)')
+             : W2(`M${xA + (N + .4) * cw} ${ys} C${xA + (N + 1) * cw} ${ys + 20} ${xQ - 2} ${ys + 20} ${xQ + cw * .35} ${ys + 3}`, true, 'var(--ink)');
+    g += W2(`M${xQ + (N - .6) * cw} ${ys} C${xQ + N * cw} ${ys + 20} ${xQ1 - 2} ${ys + 20} ${xQ1 + cw * .3} ${ys + 3}`, true, 'var(--ink)');
+    g += W2(`M${xA + cw * .3} ${yA2 - 4} C${xA + cw * .1} ${yA2 + 16} ${xA + cw * 1.5} ${yA2 + 16} ${xA + cw * 1.45} ${yA2 - 2}`, true, 'var(--ink)');
+    g += T(x0 + rowW / 2, ys + (nar ? 30 : 44), nar ? 'arithmetic shift right · sign bit copied' : 'arithmetic shift right → · sign bit copied · old Q₀ drops into Q₋₁', { a: 'middle', s: 13, c: 'var(--ink)' });
+  }
+  if (st === 'DONE') {
+    const a = nar ? xQ : xA + cw, b = xQ + N * cw - 3;
+    g += `<path d="M${a} ${ys} L${a} ${ys + 10} L${b} ${ys + 10} L${b} ${ys}" fill="none" stroke="var(--ok)" stroke-width="2.4"/>`;
+    g += T((a + b) / 2, ys + 34, `product = ${c.product}`, { a: 'middle', s: 17, w: 700, c: 'var(--ok)', f: 1 });
+  }
+  if (st === 'LOAD') g += T(x0 + rowW / 2, ys + 34, 'registers loaded from the inputs', { a: 'middle', s: 13, c: 'var(--ink)' });
+  if (st === 'IDLE') g += T(x0 + rowW / 2, ys + 34, 'registers hold their reset value', { a: 'middle', s: 13 });
+  s.innerHTML = g;
+}
+
+// ---------- logic analyzer ----------
+function drawLA() {
+  const s = $('las'), W = s.clientWidth || 900, H = s.clientHeight || 260, N = S.N, C = S.c.length;
+  const L = 70, cw = (W - L - 6) / C, rows = [['clk', 'clk'], ['state', 'st'], ['A', 'A'], ['Q', 'Q'], ['Q₋₁', 'Q1'], ['count', 'n'], ['done', 'd']];
+  const rh = (H - 18) / rows.length, X = k => L + k * cw;
+  // value DURING cycle k = register value after cycle k-1 (hardware timing)
+  const during = (k, f) => { const v = k === 0 ? { A: 0, Q: 0, Q1: 0, count: 0 } : S.c[k - 1]; return v[f]; };
+  const fmt = (v, w) => cw * 1 >= (w + 1) * 7.6 ? bits(v, w) : v.toString(16).toUpperCase().padStart(Math.ceil(w / 4), '0');
+  let g = `<rect x="${X(S.i + 1)}" y="0" width="${Math.max(0, W - X(S.i + 1))}" height="${H}" fill="#0f1114" opacity=".72"/>`;
+  rows.forEach(([lab, key], r) => {
+    const y = 4 + r * rh, top = y + rh * .2, bot = y + rh * .8, mid = (top + bot) / 2;
+    g += `<text x="6" y="${mid + 4}" font-size="12.5" font-family="JetBrains Mono" font-weight="600" fill="var(--mute)">${lab}</text>`;
+    if (key === 'clk') { let d = ''; for (let k = 0; k < C; k++) d += `M${X(k)} ${bot} L${X(k)} ${top} L${X(k) + cw / 2} ${top} L${X(k) + cw / 2} ${bot} L${X(k + 1)} ${bot} `; g += `<path d="${d}" fill="none" stroke="#6b7480" stroke-width="1.3"/>`; return; }
+    if (key === 'Q1' || key === 'd') {
+      let d = '', prev = null;
+      for (let k = 0; k < C; k++) { const v = key === 'd' ? (S.c[k].state === 'DONE' ? 1 : 0) : during(k, 'Q1'); const yy = v ? top : bot; d += (prev == null ? `M${X(k)} ${yy}` : `L${X(k)} ${yy}`) + ` L${X(k + 1)} ${yy} `; prev = v; }
+      g += `<path d="${d}" fill="none" stroke="${key === 'd' ? 'var(--ok)' : 'var(--led)'}" stroke-width="2"/>`; return;
+    }
+    let k = 0;
+    while (k < C) {
+      const val = k2 => key === 'st' ? S.c[k2].state : key === 'n' ? during(k2, 'count') : during(k2, key);
+      let e = k + 1; while (e < C && val(e) === val(k)) e++;
+      const v = val(k), x1 = X(k) + 1, x2 = X(e) - 1, colr = key === 'st' ? SC[v] : key === 'A' ? 'var(--led)' : key === 'Q' ? '#ff8a7f' : '#b9c2cc';
+      g += `<path d="M${x1} ${mid} L${x1 + 3} ${top} L${x2 - 3} ${top} L${x2} ${mid} L${x2 - 3} ${bot} L${x1 + 3} ${bot}Z" fill="${key === 'st' ? colr : 'none'}" fill-opacity="${key === 'st' ? .16 : 0}" stroke="${colr}" stroke-width="1.3"/>`;
+      let txt = key === 'st' ? v : key === 'n' ? String(v) : fmt(v, key === 'A' ? N + 1 : N);
+      const room = x2 - x1 - 6;
+      if (key === 'st' && txt.length * 7.4 > room) txt = { CHECK: 'CHK', SHIFT: 'SHF', LOAD: 'LD', IDLE: 'ID', DONE: 'DN' }[txt] || txt;
+      if (txt.length * 7.4 > room) txt = key === 'st' ? txt[0] : '';
+      if (txt) g += `<text x="${(x1 + x2) / 2}" y="${mid + 4}" text-anchor="middle" font-size="11.5" font-family="JetBrains Mono" fill="${colr}">${txt}</text>`;
+      k = e;
+    }
+  });
+  const cx = X(S.i + 1);
+  g += `<line x1="${cx}" x2="${cx}" y1="0" y2="${H}" stroke="var(--warn)" stroke-width="2"/><path d="M${cx - 6} 0 L${cx + 6} 0 L${cx} 8Z" fill="var(--warn)"/>`;
+  g += `<text x="${L}" y="${H - 2}" font-size="11" fill="var(--mute)">A and Q in binary when there is room, otherwise hex</text>`;
+  s.innerHTML = g; s.dataset.l = L; s.dataset.cw = cw;
+}
+$('laf').addEventListener('click', e => { const s = $('las'), r = s.getBoundingClientRect(), k = Math.floor((e.clientX - r.left - +s.dataset.l) / +s.dataset.cw); if (k >= 0 && k < S.c.length) { stop(); S.i = k; render(); } });
+
+// ---------- lecture table ----------
+function drawTable() {
+  const N = S.N, mk = (1 << N) - 1;
+  const rows = []; S.c.forEach((c, k) => { if (['LOAD', 'ADD', 'SUB', 'SHIFT', 'DONE'].includes(c.state)) rows.push([c, k]); });
+  let cur = -1; rows.forEach(([c, k], j) => { if (k <= S.i) cur = j; });
+  const mark = (v, o, w) => { const a = bits(v, w), b = o == null ? null : bits(o, w); return [...a].map((ch, k) => b && b[k] !== ch ? `<i>${ch}</i>` : ch).join(''); };
+  $('tb').innerHTML = rows.map(([c, k], j) => {
+    const p = j ? rows[j - 1][0] : null, nc = c.state !== 'LOAD' && c.state !== 'DONE' && (c.state !== 'SHIFT' || (p && p.state === 'SHIFT') || (p && p.state === 'LOAD'));
+    const op = { LOAD: 'Initialize', ADD: '<span class="op-add">A ← A + M</span>', SUB: '<span class="op-sub">A ← A − M</span>', SHIFT: 'Shift right', DONE: 'Done' }[c.state];
+    return `<tr data-k="${k}" class="${j === cur ? 'cur' : ''} ${j > cur ? 'fut' : ''} ${nc ? 'cyc' : ''}"><td>${c.state === 'LOAD' ? 'Init' : c.state === 'DONE' ? 'End' : 'Step ' + c.step}</td><td>${c.count}</td>
+      <td class="b">${mark(c.A & mk, p && p.A & mk, N)}</td><td class="b">${mark(c.Q, p && p.Q, N)}</td><td class="b">${mark(c.Q1, p && p.Q1, 1)}</td><td class="b">${bits(c.M, N)}</td><td>${op}</td><td class="mut">${k}</td></tr>`;
+  }).join('');
+}
+$('tb').addEventListener('click', e => { const tr = e.target.closest('tr'); if (tr) { stop(); S.i = +tr.dataset.k; render(); } });
+
+// ---------- FSM ----------
+function drawFSM() {
+  const s = $('fsms'), W = s.clientWidth || 520, H = s.clientHeight || 330;
+  const cur = S.c[S.i].state, prev = S.i ? S.c[S.i - 1].state : null;
+  const P = { IDLE: [.11, .2], LOAD: [.33, .2], CHECK: [.57, .2], ADD: [.38, .57], SUB: [.76, .57], SHIFT: [.57, .86], DONE: [.11, .57] };
+  const px = k => [P[k][0] * W, P[k][1] * H], R = Math.min(36, W * .072);
+  const E = [['IDLE', 'LOAD', 'start'], ['LOAD', 'CHECK', ''], ['CHECK', 'SUB', '10'], ['CHECK', 'ADD', '01'], ['CHECK', 'SHIFT', '00/11'], ['ADD', 'SHIFT', ''], ['SUB', 'SHIFT', ''], ['CHECK', 'DONE', 'count=0'], ['DONE', 'IDLE', '']];
+  let g = `<defs>${['#5d6670', '#ffcf5a'].map((c, i) => `<marker id="f${i}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${c}"/></marker>`).join('')}</defs>`;
+  const ed = (a, b, t) => { const on = a === prev && b === cur, [x1, y1] = px(a), [x2, y2] = px(b), d = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / d, uy = (y2 - y1) / d;
+    return `<line x1="${x1 + ux * R}" y1="${y1 + uy * R}" x2="${x2 - ux * (R + 3)}" y2="${y2 - uy * (R + 3)}" stroke="${on ? '#ffcf5a' : '#5d6670'}" stroke-width="${on ? 2.6 : 1.5}" marker-end="url(#f${on ? 1 : 0})"/>` + (t ? `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 + 4}" font-size="12" text-anchor="middle" fill="var(--ink)" stroke="var(--ch)" stroke-width="6" paint-order="stroke" font-family="JetBrains Mono">${t}</text>` : ''); };
+  g += E.map(e => ed(...e)).join('');
+  const [cx, cy] = px('CHECK'), [sx, sy] = px('SHIFT'), rx = W * .95, lp = prev === 'SHIFT' && cur === 'CHECK';
+  g += `<path d="M${sx + R} ${sy} L${rx} ${sy} L${rx} ${cy} L${cx + R + 3} ${cy}" fill="none" stroke="${lp ? '#ffcf5a' : '#5d6670'}" stroke-width="${lp ? 2.6 : 1.5}" marker-end="url(#f${lp ? 1 : 0})"/>`;
+  g += `<text x="${rx - 6}" y="${sy - 8}" font-size="12" text-anchor="end" fill="var(--mute)">always</text>`;
+  for (const k in P) { const [x, y] = px(k), on = k === cur;
+    g += `<circle cx="${x}" cy="${y}" r="${R}" fill="${on ? SC[k] : '#20242a'}" fill-opacity="${on ? .22 : 1}" stroke="${on ? SC[k] : '#3a414b'}" stroke-width="${on ? 2.6 : 1.4}" ${on ? 'filter="url(#fg)"' : ''}/><text x="${x}" y="${y + 5}" text-anchor="middle" font-size="${Math.min(13, R * .37)}" font-weight="700" font-family="JetBrains Mono" fill="${on ? SC[k] : 'var(--mute)'}">${k}</text>`; }
+  s.innerHTML = g;
+}
+
+// ---------- verilog tabs ----------
+const names = Object.keys(FILES); let curF = names[0];
+$('tabs').innerHTML = names.map(n => `<button role="tab" data-f="${esc(n)}">${esc(n)}</button>`).join('');
+function showF(n) { curF = n; $('src').textContent = FILES[n]; for (const b of $('tabs').children) b.setAttribute('aria-selected', b.dataset.f === n); }
+$('tabs').addEventListener('click', e => { if (e.target.dataset.f) showF(e.target.dataset.f); });
+$('cp').addEventListener('click', async () => { try { await navigator.clipboard.writeText(FILES[curF]); $('cp').textContent = 'Copied'; } catch (e) { $('cp').textContent = 'Select and copy'; } setTimeout(() => $('cp').textContent = 'Copy', 1500); });
+showF(curF);
+
+// ---------- transport ----------
+function go(d) { S.i = Math.max(0, Math.min(S.c.length - 1, S.i + d)); render(); }
+function stop() { clearInterval(S.timer); S.timer = null; $('run').textContent = '▶ Run'; $('lrun').classList.remove('on'); }
+function play() { if (S.timer) { stop(); render(); return; } if (S.i === S.c.length - 1) S.i = 0; $('run').textContent = '❚❚ Pause'; S.timer = setInterval(() => go(1), +$('spd').value); render(); }
+function nextStep() { stop(); let k = S.i + 1; while (k < S.c.length - 1 && S.c[k].state !== 'SHIFT') k++; S.i = k; render(); }
+$('clk').onclick = () => { stop(); go(1); }; $('back').onclick = () => { stop(); go(-1); };
+$('run').onclick = play; $('stepb').onclick = nextStep;
+$('end').onclick = () => { stop(); S.i = S.c.length - 1; render(); }; $('reset').onclick = () => { stop(); S.i = 0; render(); };
+$('spd').oninput = () => { if (S.timer) { stop(); play(); } };
+for (const id of ['m', 'q']) $(id).addEventListener('input', load);
+document.addEventListener('keydown', e => { if (e.target.matches('input')) return; if (e.key === 'ArrowRight') { stop(); go(1); } else if (e.key === 'ArrowLeft') { stop(); go(-1); } else if (e.key === ' ' && !e.target.matches('button')) { e.preventDefault(); play(); } });
+
+try { const sv = JSON.parse(localStorage.getItem('booth2')); if (sv && [4, 8, 16].includes(sv[2])) { $('m').value = sv[0]; $('q').value = sv[1]; S.N = sv[2]; } } catch (e) {}
+const ro = new ResizeObserver(() => { if (S.c.length) { drawDP(); drawLA(); drawFSM(); } });
+ro.observe($('dps')); ro.observe($('las')); ro.observe($('fsms'));
+load();
+}
+</script>
+</body>
+</html>

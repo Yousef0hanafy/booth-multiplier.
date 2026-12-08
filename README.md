@@ -1,5 +1,17 @@
 # Booth's Multiplier — Computer Architecture Project
 
+**Team 20** · Al-Azhar University, Faculty of Engineering, Systems & Computers
+
+| Serial # | Student name |
+| --- | --- |
+| 17 | Ahmed Fawzy Aldesoky |
+| 53 | Abdallah Elsayed Abdelhay Elsayed |
+| 112 | Yousef Abdelmageed Othman |
+| 91 | Yousef Mahmoud Hanafy |
+| 11 | Ahmed Ragab Kotb |
+
+Live simulator: https://booth-multiplier.vercel.app
+
 Signed (two's complement) N × N → 2N-bit multiplier using Booth's algorithm,
 designed in Verilog (datapath + control FSM) with a web simulator that shows every step.
 
